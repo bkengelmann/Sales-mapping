@@ -159,16 +159,17 @@
   </div>
   </div>
   <div class="status" id="status"></div>
-  <div class="foot"><a class="testlink" href="?test=1">Run county self-test</a> <span class="testlink">· v0.11</span></div>
+  <div class="foot"><a class="testlink" href="?test=1">Run county self-test</a> <span class="testlink">· v0.12</span></div>
 </section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 "use strict";
 // ---------------------------------------------------------------------------
-// Sale Inspector v0.11 — shows where a sale parcel is relative to you.
+// Sale Inspector v0.12 — shows where a sale parcel is relative to you.
 // Parcel sources: District III (same as the DataLog builder), First District
-// (northeast SD), and Minnehaha / Lincoln / Pennington county servers.
+// (northeast SD), Minnehaha / Lincoln / Pennington county servers, and Yankton's
+// ProVal parcel layer on the District III server (added v0.12).
 // Counties with none of those get Regrid's free parcel outline tiles (lines only).
 // ---------------------------------------------------------------------------
 const D3 = "https://gis.districtiii.org/server/rest/services";
@@ -186,6 +187,10 @@ const SINGLE = {
                url: "https://gis.lincolncountysd.gov/arcgis/rest/services/ParcelRelate/MapServer",
                fields: { id: "Parcel.PID", also: ["Parcel.Incode", "GIS_Parcels.Parcel_ID"], owner: "GIS_Parcels.Name",
                          legal: "Parcel.LegalDesc", acres: "GIS_Parcels.ReAcres" } },
+  // Yankton isn't a *_COUNTY_WEB_LAYERS service, so it's pointed at directly (checked Nov 2026: 15,980 parcels).
+  "Yankton": { src: "District III GIS", url: `${D3}/YANKTON_PROVAL_LAYERS/MapServer`,
+               fields: { id: "PARCEL.PARCEL_ID", owner: "DATA3.OWNERNAME1", acres: "DATA3.DEEDED_ACRES",
+                         legal: "DATA3.LEGAL1", legalPlus: "DATA3.SEC_TWP_RNG" } },
   "Pennington": { src: "Pennington County GIS", root: "https://gis.rcgov.org/server/rest/services" }
 };
 const COUNTIES = [...D3_COUNTIES, ...FD_COUNTIES, ...Object.keys(SINGLE)].sort();
@@ -194,7 +199,7 @@ const COUNTIES = [...D3_COUNTIES, ...FD_COUNTIES, ...Object.keys(SINGLE)].sort()
 const OUTLINE_ONLY = { "Brookings": "2025-12", "Brown": "2025-12", "Clay": "2025-12", "Corson": "2026-08",
   "Custer": "2025-12", "Dewey": "2026-07", "Fall River": "2024-12", "Harding": "2026-07", "Hyde": "2025-12",
   "Lake": "2025-12", "Lawrence": "2026-08", "McCook": "2025-12", "Meade": "2026-07", "Oglala Lakota": "2026-11",
-  "Perkins": "2023-02", "Spink": "2026-09", "Union": "2025-12", "Walworth": "2025-12", "Yankton": "2025-12" };
+  "Perkins": "2023-02", "Spink": "2026-09", "Union": "2025-12", "Walworth": "2025-12" };
 const REGRID_TILES = "https://tiles.arcgis.com/tiles/KzeiCaQsMoeCfoCq/arcgis/rest/services/Regrid_Nationwide_Parcel_Boundaries_v1/MapServer";
 const ID_FIELDS = ["parcel_id","PARCELID","PARCEL","PARCELNO","PARCEL_NO","PARCELNUM","PARCEL_NUM","PARCEL_NUMBER",
   "PARCELNUMBER","PARCEL_NUMB","PARCELNUMB","PRCL_ID","PIN","PID","TAXID","TAX_ID","TAXPARCEL","TAX_PARCEL","GEOPIN",
@@ -309,6 +314,7 @@ async function layerCfg(svcUrl, id, src, county, over = {}) {
     id: idf, idNumeric: isNum(idf), also,
     alt: idf === "RECORD" ? pick(fields, ["RECORD_1"]) : null,      // First District keeps a numeric copy
     legal: has(over.legal) || pick(fields, LEGAL_FIELDS) || fuzzy(fields, /legal|descr/i, /acre|_ac$|date|code/i),
+    legalPlus: has(over.legalPlus),     // e.g. Yankton keeps Sec-Twp-Rng apart from the legal text
     acres,
     owner: has(over.owner) || pick(fields, OWNER_FIELDS) || fuzzy(fields, /owner|own_?nam|ownnam|taxpayer|grantee|deedhold/i, NOT_OWNER)
   };
@@ -402,11 +408,13 @@ function toParcels(cfg, data) {
     if (!id && cfg.alt && a[cfg.alt] != null) id = String(a[cfg.alt]);
     if (!id || seen.has(id)) continue;
     seen.add(id);
+    const plus = cfg.legalPlus ? String(a[cfg.legalPlus] ?? "").trim() : "";
     const ac = cfg.acres ? parseFloat(String(a[cfg.acres] ?? "").replace(/[^0-9.]/g, "")) : NaN;
     out.push({
       id, src: cfg.src,
       keys: [id, ...(cfg.also || []).map(x => a[x.f]), cfg.alt ? a[cfg.alt] : null].filter(v => v != null && v !== "").map(normId),
-      legal: String(cfg.legal ? (a[cfg.legal] ?? "") : "").replace(/\s+OSR=.*$/, "").replace(/\s{2,}/g, " ").trim(),
+      legal: [String(cfg.legal ? (a[cfg.legal] ?? "") : "").replace(/\s+OSR=.*$/, "").replace(/\s{2,}/g, " ").trim(), plus]
+               .filter(Boolean).join(", "),
       acres: isFinite(ac) && ac > 0 ? ac : null,
       owner: cfg.owner ? String(a[cfg.owner] ?? "").trim() : "",
       rings: (ft.geometry && ft.geometry.rings) || []
@@ -1137,7 +1145,7 @@ async function testPLSS() {
 async function runSelfTest() {
   const panel = document.createElement("section");
   panel.className = "testpanel";
-  panel.innerHTML = `<h1>County self-test <small style="font-size:16px;color:var(--muted)">v0.11</small></h1><div class="summary" id="tsum">Starting…</div>
+  panel.innerHTML = `<h1>County self-test <small style="font-size:16px;color:var(--muted)">v0.12</small></h1><div class="summary" id="tsum">Starting…</div>
     <div class="tbtns"><button id="tcopy" class="primary" disabled>Copy results</button><a class="btn" href="./">Close</a></div>
     <div id="trows"></div>`;
   document.body.appendChild(panel);
@@ -1173,7 +1181,7 @@ async function runSelfTest() {
   await Promise.all([worker(), worker(), worker(), worker()]);
   // failures first in the copied text
   const order = { FAIL: 0, WARN: 1, PASS: 2, LINES: 3 };
-  const text = `Sale Inspector v0.11 self-test ${new Date().toLocaleString()}\n${$("tsum").textContent}\n\n`
+  const text = `Sale Inspector v0.12 self-test ${new Date().toLocaleString()}\n${$("tsum").textContent}\n\n`
     + results.sort((a, b) => order[a.status] - order[b.status] || a.county.localeCompare(b.county))
         .map(r => `${r.status.padEnd(4)}  ${r.county}${r.src ? " (" + r.src + ")" : ""}: ${r.notes.join("; ")}`).join("\n");
   const btn = $("tcopy");
