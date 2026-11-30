@@ -1215,6 +1215,7 @@ function drawSales() {
   const n = salesPts.filter(Boolean).length, tot = salesData.sales.length;
   const q = salesData.sales.filter((s, i) => salesPts[i] && !s[4]).length;
   salesInfo(`${salesCounty} ${SALES_YEAR}: ${n.toLocaleString()} of ${tot.toLocaleString()} sales pinned, ${q.toLocaleString()} qualified`
+    + (salesCounty === "Minnehaha" ? ". The county map leaves out most Sioux Falls parcels." : "")
     + (salesQualOnly ? ". Showing qualified only." : ". Yellow = qualified, gray = DOR rejected."));
 }
 function fitSales() {
@@ -1361,15 +1362,16 @@ const PLSS_TEST = `PLSS ${PLSS_SOURCE}`;
 const REGRID_TEST = "Regrid outlines";
 const OUTLINE_LIST = Object.keys(OUTLINE_ONLY).sort();
 const SALES_TEST = "2025 DOR sales (Sully)";
-async function testSales() {
-  const r = { county: SALES_TEST, src: "SD DOR", status: "FAIL", notes: [], ms: 0 };
+// ?test=sales checks every county's sales instead of the county parcel layers.
+async function testSales(county = "Sully", label = SALES_TEST) {
+  const r = { county: label, src: "SD DOR", status: "FAIL", notes: [], ms: 0 };
   const t0 = performance.now();
   try {
-    const data = await salesFile("Sully");
-    const pts = await pinSales("Sully", data, null, true);
+    const data = await salesFile(county);
+    const pts = await pinSales(county, data, null, true);
     const n = pts.filter(Boolean).length, tot = data.sales.length;
     r.status = n >= tot * 0.8 ? "PASS" : n ? "WARN" : "FAIL";
-    r.notes.push(`${n} of ${tot} sales pinned on Sully parcels`);
+    r.notes.push(`${n} of ${tot} sales pinned on ${county} parcels`);
   } catch (e) { r.notes.push(e.message || String(e)); }
   r.ms = Math.round(performance.now() - t0);
   return r;
@@ -1445,7 +1447,8 @@ async function runSelfTest() {
     <div id="trows"></div>`;
   document.body.appendChild(panel);
   const rows = {};
-  const ALL = [...COUNTIES, PLSS_TEST, REGRID_TEST, SALES_TEST, ...OUTLINE_LIST];
+  const salesOnly = q.get("test") === "sales";
+  const ALL = salesOnly ? Object.keys(SALES_JOIN).sort() : [...COUNTIES, PLSS_TEST, REGRID_TEST, SALES_TEST, ...OUTLINE_LIST];
   for (const c of ALL) {
     const d = document.createElement("div");
     d.className = "trow";
@@ -1463,7 +1466,7 @@ async function runSelfTest() {
     while (queue.length) {
       const c = queue.shift();
       rows[c].querySelector(".st").textContent = "…";
-      const r = c === PLSS_TEST ? await testPLSS() : c === REGRID_TEST ? await testRegrid() : c === SALES_TEST ? await testSales()
+      const r = salesOnly ? await testSales(c, c) : c === PLSS_TEST ? await testPLSS() : c === REGRID_TEST ? await testRegrid() : c === SALES_TEST ? await testSales()
         : OUTLINE_ONLY[c] ? outlineRow(c) : await testCounty(c);
       results.push(r);
       const st = rows[c].querySelector(".st");
