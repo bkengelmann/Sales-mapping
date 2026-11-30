@@ -1135,13 +1135,13 @@ async function pinSales(county, data, progress, fresh = false) {
     const numeric = /Integer|Double|Single|OID/.test(fd.type);
     const maxLen = !numeric && fd.length ? fd.length : 99;
     const todo = ids.filter(i => !found.has(saleKey(i)));
-    // Batch by query length, not count: the JSONP fallback sends the query in the URL,
-    // and long IN lists of padded IDs got cut off on some servers.
+    // Batch by query length, not count: the JSONP fallback sends the query in the URL.
     const batches = [];
     let cur = [], len = 0;
     for (const i of todo) {
-      const add = saleIdValues(i, numeric, j.turner, maxLen).reduce((n, v) => n + v.length + 3, 0);
-      if (cur.length && (len + add > 1200 || cur.length >= 40)) { batches.push(cur); cur = []; len = 0; }
+      // Count encoded length: IIS servers (First District) refuse query strings over 2,048 characters.
+      const add = saleIdValues(i, numeric, j.turner, maxLen).reduce((n, v) => n + encodeURIComponent(`'${v}',`).length, 0);
+      if (cur.length && (len + add > 1300 || cur.length >= 40)) { batches.push(cur); cur = []; len = 0; }
       cur.push(i); len += add;
     }
     if (cur.length) batches.push(cur);
