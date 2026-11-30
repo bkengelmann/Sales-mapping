@@ -1097,13 +1097,13 @@ let salesOn = false, salesQualOnly = false, salesCounty = null, salesData = null
 try { salesOn = localStorage.getItem("si.sales") === "1"; salesQualOnly = localStorage.getItem("si.salesQual") === "1"; } catch (e) {}
 
 const saleKey = v => String(v ?? "").toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/^0+/, "");
-function saleIdValues(id, numeric, turner) {
+function saleIdValues(id, numeric, turner, maxLen = 7) {
   id = String(id).trim();
   if (numeric) { const n = Number(id); return isFinite(n) && id !== "" ? [String(n)] : []; }
   const out = new Set([id]);
   if (turner) { const m = id.match(/^(\d{5}-\d{5}-\d{3})(\d{2})$/); if (m) out.add(`${m[1]}-${m[2]}`); }
-  if (/^\d+$/.test(id)) { const b = id.replace(/^0+(?=\d)/, ""); out.add(b); for (let w = b.length + 1; w <= 7; w++) out.add(b.padStart(w, "0")); }
-  return [...out];
+  if (/^\d+$/.test(id)) { const b = id.replace(/^0+(?=\d)/, ""); out.add(b); for (let w = b.length + 1; w <= Math.min(7, maxLen); w++) out.add(b.padStart(w, "0")); }
+  return [...out].filter(v => v.length <= maxLen);
 }
 
 const salesFiles = {};
@@ -1123,23 +1123,34 @@ async function pinSales(county, data, progress, fresh = false) {
   }
   const j = SALES_JOIN[county];
   const info = await arc(j.layer);
-  const types = Object.fromEntries((info.fields || []).map(f => [f.name, f.type]));
-  const fields = j.fields.filter(f => types[f]);
+  // Field names can change case between the layer info and the join list (Butte: parcel_id).
+  const byName = new Map((info.fields || []).map(f => [f.name.toUpperCase(), f]));
+  const fields = j.fields.map(f => byName.get(f.toUpperCase())).filter(Boolean);
   if (!fields.length) throw new Error(`${county}: the parcel layer no longer has ${j.fields.join(" or ")}.`);
   const found = new Map();
   const ids = [...new Set(data.sales.flatMap(s => s[0]))];
   let failed = 0, asked = 0;
-  for (const f of fields) {
-    const numeric = /Integer|Double|Single|OID/.test(types[f]);
+  for (const fd of fields) {
+    const f = fd.name;
+    const numeric = /Integer|Double|Single|OID/.test(fd.type);
+    const maxLen = !numeric && fd.length ? fd.length : 99;
     const todo = ids.filter(i => !found.has(saleKey(i)));
+    // Batch by query length, not count: the JSONP fallback sends the query in the URL,
+    // and long IN lists of padded IDs got cut off on some servers.
     const batches = [];
-    for (let b = 0; b < todo.length; b += 40) batches.push(todo.slice(b, b + 40));
+    let cur = [], len = 0;
+    for (const i of todo) {
+      const add = saleIdValues(i, numeric, j.turner, maxLen).reduce((n, v) => n + v.length + 3, 0);
+      if (cur.length && (len + add > 1200 || cur.length >= 40)) { batches.push(cur); cur = []; len = 0; }
+      cur.push(i); len += add;
+    }
+    if (cur.length) batches.push(cur);
     const total = batches.length;
     let done = 0;
     const work = async () => {
       while (batches.length) {
         const batch = batches.shift();
-        const vals = [...new Set(batch.flatMap(i => saleIdValues(i, numeric, j.turner)))];
+        const vals = [...new Set(batch.flatMap(i => saleIdValues(i, numeric, j.turner, maxLen)))];
         done++;
         if (!vals.length) continue;
         const list = numeric ? vals.join(",") : vals.map(v => "'" + v.replace(/'/g, "''") + "'").join(",");
@@ -1149,7 +1160,7 @@ async function pinSales(county, data, progress, fresh = false) {
             outFields: f, returnGeometry: true, outSR: 4326, maxAllowableOffset: 0.00003, geometryPrecision: 6 });
           for (const ft of (d.features || [])) {
             const a = ft.attributes || {}, g = ft.geometry;
-            const v = a[f] ?? a[baseName(f)];
+            const v = a[f] ?? a[baseName(f)] ?? a[f.toUpperCase()] ?? a[f.toLowerCase()];
             if (v == null || !g || !g.rings || !g.rings.length) continue;
             const k = saleKey(v);
             if (!k || found.has(k)) continue;
