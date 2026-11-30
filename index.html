@@ -123,6 +123,23 @@
   .trow .nm { font-weight: 600; }
   .trow .nt { grid-column: 2; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
 
+  .chips { position: fixed; z-index: 1000; left: 10px; top: calc(env(safe-area-inset-top, 0px) + 72px);
+    max-width: calc(100% - 84px); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; pointer-events: none; }
+  .chips > * { pointer-events: auto; }
+  .chips button { min-height: 40px; font-weight: 600; font-size: 15px; background: var(--panel); box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+  .chips button[aria-pressed="true"] { background: var(--sign); color: var(--sign-ink); border-color: var(--sign); }
+  .chips .dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 2px solid #000; margin-right: 6px; vertical-align: -1px; }
+  .dot.q { background: #ffc400; } .dot.r { background: #9aa3a0; }
+  .salesinfo { flex-basis: 100%; width: max-content; max-width: 100%; box-sizing: border-box; font-size: 14px; line-height: 1.3;
+    padding: 5px 9px; border-radius: 8px; background: var(--panel); color: var(--ink); box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+  .salesinfo.err { color: var(--bad); }
+  .spop { font: 15px/1.35 Barlow, system-ui, sans-serif; min-width: 210px; }
+  .spop + .spop { border-top: 1px solid #ccc; margin-top: 8px; padding-top: 8px; }
+  .spop .price { font: 700 20px "Barlow Semi Condensed", Barlow, sans-serif; }
+  .spop .q { color: #00664F; font-weight: 600; } .spop .r { color: #b3261e; font-weight: 600; }
+  .spop .ids { color: #56625c; font-size: 13px; overflow-wrap: anywhere; }
+  .spop button { font: inherit; font-weight: 600; min-height: 40px; margin-top: 6px; border-radius: 8px; padding: 0 12px;
+    background: #00664F; color: #fff; border: 1px solid #00664F; }
   .leaflet-top { top: calc(env(safe-area-inset-top, 0px) + 66px); }
   .leaflet-bottom { bottom: var(--sheet-h, 0px); }
   .leaflet-control-layers { font-family: inherit; }
@@ -136,6 +153,12 @@
   <select id="county" aria-label="County"></select>
   <input id="pid" placeholder="Parcel ID or Sec-Twp-Rge" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Parcel IDs, comma separated">
   <button id="find" class="primary">Find</button>
+</div>
+
+<div class="chips" id="chips">
+  <button id="salesBtn" aria-pressed="false">2025 sales</button>
+  <button id="qualBtn" aria-pressed="false" hidden>Qualified only</button>
+  <div class="salesinfo" id="salesInfo" hidden aria-live="polite"></div>
 </div>
 
 <section class="sheet" id="sheet">
@@ -159,17 +182,18 @@
   </div>
   </div>
   <div class="status" id="status"></div>
-  <div class="foot"><a class="testlink" href="?test=1">Run county self-test</a> <span class="testlink">· v0.12</span></div>
+  <div class="foot"><a class="testlink" href="?test=1">Run county self-test</a> <span class="testlink">· v0.13</span></div>
 </section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 "use strict";
 // ---------------------------------------------------------------------------
-// Sale Inspector v0.12 — shows where a sale parcel is relative to you.
+// Sale Inspector v0.13 — shows where a sale parcel is relative to you.
 // Parcel sources: District III (same as the DataLog builder), First District
 // (northeast SD), Minnehaha / Lincoln / Pennington county servers, and Yankton's
 // ProVal parcel layer on the District III server (added v0.12).
+// v0.13: SD DOR 2025 sales pinned on their parcels (sales/2025/<County>.json).
 // Counties with none of those get Regrid's free parcel outline tiles (lines only).
 // ---------------------------------------------------------------------------
 const D3 = "https://gis.districtiii.org/server/rest/services";
@@ -928,7 +952,7 @@ async function identify(lat, lng, fromMe) {
       const cfg = await countyCfg(county);
       const found = await parcelAt(cfg, lat, lng);
       if (!found.length) continue;
-      if (sel.value !== county) { sel.value = county; try { localStorage.setItem("si.county", county); } catch (e) {} }
+      if (sel.value !== county) { sel.value = county; try { localStorage.setItem("si.county", county); } catch (e) {} syncSales(false); }
       setStatus("");
       if (!sale.length) setSale([found[0]], "");
       else showTapped(found[0], fromMe);
@@ -955,7 +979,7 @@ function onPosition(pos) {
   if (!centeredOnce && !sale.length) { map.setView(ll, 16); centeredOnce = true; }
   if (!sale.length && !countyPicked) {
     const cn = countyAt(me.lat, me.lng);
-    if (cn && COUNTIES.includes(cn) && sel.value !== cn) { sel.value = cn; try { localStorage.setItem("si.county", cn); } catch (e) {} }
+    if (cn && COUNTIES.includes(cn) && sel.value !== cn) { sel.value = cn; try { localStorage.setItem("si.county", cn); } catch (e) {} syncSales(false); }
   }
   if (!$("status").classList.contains("err")) setStatus(gpsLine());
   updatePlssHere();
@@ -978,7 +1002,7 @@ if ("geolocation" in navigator) {
 const sel = $("county");
 sel.innerHTML = COUNTIES.map(c => `<option>${esc(c)}</option>`).join("");
 try { sel.value = localStorage.getItem("si.county") || "Turner"; } catch (e) { sel.value = "Turner"; }
-sel.onchange = () => { countyPicked = true; try { localStorage.setItem("si.county", sel.value); } catch (e) {} };
+sel.onchange = () => { countyPicked = true; try { localStorage.setItem("si.county", sel.value); } catch (e) {} syncSales(!sale.length); };
 
 function setCollapsed(c) {
   sheet.classList.toggle("collapsed", c);
@@ -1007,6 +1031,263 @@ $("pid").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDe
 $("here").onclick = () => me ? identify(me.lat, me.lng, true) : setStatus("No GPS fix yet.", true);
 $("center").onclick = () => me ? map.setView([me.lat, me.lng], Math.max(map.getZoom(), 16)) : setStatus("No GPS fix yet.", true);
 map.on("click", e => identify(e.latlng.lat, e.latlng.lng, false));
+
+// ---------------- 2025 DOR sales (v0.13) ----------------
+// sales/2025/<County>.json holds the SD Dept. of Revenue 2025 sales file, one row per sale:
+// [DOR parcel IDs, price, instrument date, ratio, reject reason ("" = qualified), class, document].
+// Each county's DOR IDs were checked against the county parcel layer named here (Nov 30, 2026).
+// The phone looks the IDs up on that layer, pins each sale on its parcel and keeps the pins for 30 days.
+const SALES_YEAR = "2025";
+const SALES_JOIN = {
+  "Aurora": { layer: `${D3}/AURORA_COUNTY_WEB_LAYERS/MapServer/8`, fields: ["COMPUTER_I", "PARCEL_ID"] },
+  "Bennett": { layer: `${D3}/BENNETT_COUNTY_WEB_LAYERS/MapServer/4`, fields: ["PARCEL_ID", "COMPUTER_ID"] },
+  "Bon Homme": { layer: `${D3}/BON_HOMME_COUNTY_WEB_LAYERS2/MapServer/1`, fields: ["PARCEL_ID"] },
+  "Brule": { layer: `${D3}/BRULE_COUNTY_WEB_LAYERS/MapServer/12`, fields: ["PARCEL_ID"] },
+  "Buffalo": { layer: `${D3}/BUFFALO_COUNTY_WEB_LAYERS/MapServer/20`, fields: ["PARCEL_ID"] },
+  "Butte": { layer: `${D3}/BUTTE_COUNTY_WEB_LAYERS2/MapServer/3`, fields: ["PARCEL_ID"] },
+  "Campbell": { layer: `${D3}/CAMPBELL_COUNTY_WEB_LAYERS/MapServer/22`, fields: ["PARCEL_ID"] },
+  "Charles Mix": { layer: `${D3}/CHARLES_MIX_WEB_LAYERS3/MapServer/6`, fields: ["Parcelid", "PARCEL_ID"] },
+  "Davison": { layer: `${D3}/DAVISON_COUNTY_WEB_LAYERS1/MapServer/4`, fields: ["PARCEL_ID"] },
+  "Day": { layer: `${D3}/DAY_COUNTY_WEB_LAYERS/MapServer/7`, fields: ["PARCEL_ID"] },
+  "Douglas": { layer: `${D3}/DOUGLAS_COUNTY_WEB_LAYERS/MapServer/3`, fields: ["PIDLINK", "PARCEL_ID"] },
+  "Faulk": { layer: `${D3}/FAULK_COUNTY_WEB_LAYERS/MapServer/3`, fields: ["PARCEL_ID", "COMPUTERID"] },
+  "Gregory": { layer: `${D3}/GREGORY_COUNTY_WEB_LAYERS/MapServer/5`, fields: ["PIDLINK", "PID"] },
+  "Haakon": { layer: `${D3}/HAAKON_COUNTY_WEB_LAYERS/MapServer/15`, fields: ["PARCELID", "COMPUTER_ID"] },
+  "Hughes": { layer: `${D3}/HUGHES_COUNTY_WEB_LAYERS/MapServer/2`, fields: ["PARCEL_ID"] },
+  "Hutchinson": { layer: `${D3}/HUTCHINSON_COUNTY_WEB_LAYERS2/MapServer/14`, fields: ["PARCEL_ID"] },
+  "Jackson": { layer: `${D3}/JACKSON_COUNTY_WEB_LAYERS2/MapServer/42`, fields: ["PARCEL_ID"] },
+  "Jerauld": { layer: `${D3}/JERAULD_COUNTY_WEB_LAYERS/MapServer/9`, fields: ["PARCEL_ID"] },      // stored 6-digit padded
+  "Jones": { layer: `${D3}/JONES_COUNTY_WEB_LAYERS/MapServer/8`, fields: ["PARCEL_ID"] },
+  "Lyman": { layer: `${D3}/LYMAN_COUNTY_WEB_LAYERS/MapServer/0`, fields: ["PIDLINK"] },
+  "Marshall": { layer: `${D3}/MARSHALL_COUNTY_WEB_LAYERS/MapServer/3`, fields: ["PARCEL_ID"] },
+  "McPherson": { layer: `${D3}/MCPHERSON_COUNTY_WEB_LAYERS/MapServer/2`, fields: ["PARCEL_ID"] },
+  "Mellette": { layer: `${D3}/MELLETTE_COUNTY_WEB_LAYERS/MapServer/5`, fields: ["PARCEL_ID"] },
+  "Potter": { layer: `${D3}/POTTER_COUNTY_WEB_LAYERS/MapServer/2`, fields: ["PARCEL_ID"] },
+  "Sanborn": { layer: `${D3}/SANBORN_COUNTY_WEB_LAYERS/MapServer/13`, fields: ["PARCEL_ID"] },
+  "Stanley": { layer: `${D3}/STANLEY_COUNTY_WEB_LAYERS/MapServer/2`, fields: ["PARCEL_ID"] },     // 6-digit padded
+  "Sully": { layer: `${D3}/SULLY_COUNTY_WEB_LAYERS/MapServer/2`, fields: ["PARCEL_ID"] },         // 6-digit padded
+  "Ziebach": { layer: `${D3}/ZIEBACH_COUNTY_WEB_LAYERS/MapServer/3`, fields: ["PARCEL_ID"] },     // 6-digit padded
+  "Todd": { layer: `${D3}/TRIPP_TODD_WEB_LAYERS/MapServer/6`, fields: ["TRIPP_TODD_PARCEL_ID"], filter: "TRIPP_TODD_COUNTY='TODD COUNTY'" },
+  "Tripp": { layer: `${D3}/TRIPP_TODD_WEB_LAYERS/MapServer/6`, fields: ["TRIPP_TODD_PARCEL_ID"], filter: "TRIPP_TODD_COUNTY='TRIPP COUNTY'" },
+  // Turner: DOR writes 15000-09755-04301, the layer 15000-09755-043-01
+  "Turner": { layer: `${D3}/TURNER_COUNTY_LAYERS/MapServer/4`, fields: ["parcel_id"], turner: true },
+  "Yankton": { layer: `${D3}/YANKTON_PROVAL_LAYERS/MapServer/104`, fields: ["PARCEL.PARCEL_ID"] },
+  "Beadle": { layer: `${FD}/Beadle/beadlemapnetpro/FeatureServer/1`, fields: ["RECORD", "RECORD_1"] },
+  "Clark": { layer: `${FD}/Clark/clarkmapnetpro/FeatureServer/1`, fields: ["PARCELID", "PARCEL_ID"] },
+  "Codington": { layer: `${FD}/Codington/codingtonmapnetpro/FeatureServer/9`, fields: ["RECORD", "RECORD_1"] },
+  "Deuel": { layer: `${FD}/Deuel/deuelmapnetpro/FeatureServer/2`, fields: ["RECORD", "RECORD_1"] },
+  "Edmunds": { layer: `${FD}/Edmunds/edmundsmapnetpro/FeatureServer/2`, fields: ["RECORD", "RECORD_1"] },
+  "Grant": { layer: `${FD}/Grant/grantmapnetpro/FeatureServer/16`, fields: ["PARCEL"] },
+  "Hamlin": { layer: `${FD}/Hamlin/hamlinmapnetpro/FeatureServer/8`, fields: ["RECORD", "RECORD_1"] },
+  "Hand": { layer: `${FD}/Hand/handmapnetpro/FeatureServer/7`, fields: ["RECORD", "RECORD_1"] },
+  "Kingsbury": { layer: `${FD}/Kingsbury/kingsburymapnetpro/FeatureServer/4`, fields: ["RECORD", "RECORD_1"] },
+  "Miner": { layer: `${FD}/Miner/minermapnetpro/FeatureServer/2`, fields: ["RECORD", "RECORD_1"] },
+  "Moody": { layer: `${FD}/Moody/moodymapnetpro/FeatureServer/7`, fields: ["PIN"] },
+  "Roberts": { layer: `${FD}/Roberts/robertsmapnetpro/FeatureServer/2`, fields: ["RECORD", "RECORD_1"] },
+  "Lincoln": { layer: "https://gis.lincolncountysd.gov/arcgis/rest/services/ParcelRelate/MapServer/0", fields: ["Parcel.PID"] },
+  // Minnehaha's layer leaves out most Sioux Falls parcels, so only part of its sales can be pinned.
+  "Minnehaha": { layer: "https://gis.minnehahacounty.gov/minnemap/rest/services/Parcels/MapServer/0", fields: ["MRRDID"] },
+  // Pennington: DOR's ID is the county TaxID, not the PIN.
+  "Pennington": { layer: "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0", fields: ["TaxID"] },
+};
+
+const salesLayer = L.layerGroup();
+const salesCanvas = L.canvas({ padding: 0.4, tolerance: 6 });
+let salesOn = false, salesQualOnly = false, salesCounty = null, salesData = null, salesPts = null, salesRun = 0;
+try { salesOn = localStorage.getItem("si.sales") === "1"; salesQualOnly = localStorage.getItem("si.salesQual") === "1"; } catch (e) {}
+
+const saleKey = v => String(v ?? "").toUpperCase().replace(/[^0-9A-Z]/g, "").replace(/^0+/, "");
+function saleIdValues(id, numeric, turner) {
+  id = String(id).trim();
+  if (numeric) { const n = Number(id); return isFinite(n) && id !== "" ? [String(n)] : []; }
+  const out = new Set([id]);
+  if (turner) { const m = id.match(/^(\d{5}-\d{5}-\d{3})(\d{2})$/); if (m) out.add(`${m[1]}-${m[2]}`); }
+  if (/^\d+$/.test(id)) { const b = id.replace(/^0+(?=\d)/, ""); out.add(b); for (let w = b.length + 1; w <= 7; w++) out.add(b.padStart(w, "0")); }
+  return [...out];
+}
+
+const salesFiles = {};
+function salesFile(county) {
+  if (!salesFiles[county]) salesFiles[county] = fetch(`sales/${SALES_YEAR}/${encodeURIComponent(county)}.json`)
+    .then(r => { if (!r.ok) throw new Error(`No ${SALES_YEAR} sales file for ${county} County.`); return r.json(); })
+    .catch(e => { delete salesFiles[county]; throw e; });
+  return salesFiles[county];
+}
+
+// Returns one entry per sale: 0 (parcel not found) or a list of [lat, lng] points, one per parcel found.
+async function pinSales(county, data, progress, fresh = false) {
+  const key = `si.sales${SALES_YEAR}.${county}`;
+  if (!fresh) {
+    try { const c = JSON.parse(localStorage.getItem(key));
+      if (c && c.v === 1 && c.n === data.sales.length && Date.now() - c.t < 30 * 864e5) return c.pts; } catch (e) {}
+  }
+  const j = SALES_JOIN[county];
+  const info = await arc(j.layer);
+  const types = Object.fromEntries((info.fields || []).map(f => [f.name, f.type]));
+  const fields = j.fields.filter(f => types[f]);
+  if (!fields.length) throw new Error(`${county}: the parcel layer no longer has ${j.fields.join(" or ")}.`);
+  const found = new Map();
+  const ids = [...new Set(data.sales.flatMap(s => s[0]))];
+  let failed = 0, asked = 0;
+  for (const f of fields) {
+    const numeric = /Integer|Double|Single|OID/.test(types[f]);
+    const todo = ids.filter(i => !found.has(saleKey(i)));
+    const batches = [];
+    for (let b = 0; b < todo.length; b += 40) batches.push(todo.slice(b, b + 40));
+    const total = batches.length;
+    let done = 0;
+    const work = async () => {
+      while (batches.length) {
+        const batch = batches.shift();
+        const vals = [...new Set(batch.flatMap(i => saleIdValues(i, numeric, j.turner)))];
+        done++;
+        if (!vals.length) continue;
+        const list = numeric ? vals.join(",") : vals.map(v => "'" + v.replace(/'/g, "''") + "'").join(",");
+        asked++;
+        try {
+          const d = await arc(j.layer + "/query", { where: `${f} IN (${list})` + (j.filter ? ` AND ${j.filter}` : ""),
+            outFields: f, returnGeometry: true, outSR: 4326, maxAllowableOffset: 0.00003, geometryPrecision: 6 });
+          for (const ft of (d.features || [])) {
+            const a = ft.attributes || {}, g = ft.geometry;
+            const v = a[f] ?? a[baseName(f)];
+            if (v == null || !g || !g.rings || !g.rings.length) continue;
+            const k = saleKey(v);
+            if (!k || found.has(k)) continue;
+            const p = { rings: g.rings };
+            const pt = interiorPoint(p) || boundsOf([p]).getCenter();
+            found.set(k, [+pt.lat.toFixed(6), +pt.lng.toFixed(6)]);
+          }
+        } catch (e) { failed++; }
+        if (progress) progress(done, total);
+      }
+    };
+    await Promise.all([work(), work(), work()]);
+  }
+  if (asked && failed === asked) throw new Error(`${county} County GIS didn’t answer, so sales couldn’t be pinned.`);
+  const pts = data.sales.map(s => {
+    const list = [];
+    for (const id of s[0]) { const q = found.get(saleKey(id)); if (q && !list.some(x => x[0] === q[0] && x[1] === q[1])) list.push(q); }
+    return list.length ? list.slice(0, 12) : 0;
+  });
+  if (!failed) { try { localStorage.setItem(key, JSON.stringify({ v: 1, t: Date.now(), n: data.sales.length, pts })); } catch (e) {} }
+  return pts;
+}
+
+const money = n => "$" + Math.round(n).toLocaleString("en-US");
+function fmtDate(d) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d || "");
+  return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : (d || "no date");
+}
+function salePopup(i) {
+  const [ids, price, date, ratio, rej, cls, doc] = salesData.sales[i];
+  const nPts = salesPts[i] ? salesPts[i].length : 0;
+  return `<div class="spop"><div class="price">${price ? money(price) : "$0"}</div>`
+    + `<div>${esc(fmtDate(date))}${ratio != null ? ` · ratio ${ratio.toFixed(3)}` : ""}${cls ? ` · class ${esc(cls)}` : ""}</div>`
+    + (rej ? `<div class="r">DOR rejected: ${esc(rej)}</div>` : `<div class="q">DOR qualified</div>`)
+    + `<div class="ids">${doc ? `Doc ${esc(doc)} · ` : ""}${ids.length > 1 ? `${ids.length} parcels` : "Parcel"}: ${esc(ids.slice(0, 8).join(", "))}${ids.length > 8 ? "…" : ""}`
+    + (ids.length > nPts ? ` (${nPts} found on the county map)` : "") + `</div>`
+    + `<button data-sale="${i}">Inspect this sale</button></div>`;
+}
+function salesInfo(text, err = false) {
+  const el = $("salesInfo");
+  el.hidden = !text; el.textContent = text || ""; el.classList.toggle("err", err);
+}
+function drawSales() {
+  salesLayer.clearLayers();
+  if (!salesData || !salesPts) return;
+  const groups = new Map();
+  salesData.sales.forEach((s, i) => {
+    const p = salesPts[i];
+    if (!p || (salesQualOnly && s[4])) return;
+    const k = p[0].join(",");
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(i);
+  });
+  for (const list of groups.values()) {
+    const qual = list.some(i => !salesData.sales[i][4]);
+    list.sort((a, b) => salesData.sales[b][2].localeCompare(salesData.sales[a][2]));
+    L.circleMarker(salesPts[list[0]][0], { renderer: salesCanvas, radius: list.length > 1 ? 9 : 7, weight: 2, color: "#000",
+        fillColor: qual ? "#ffc400" : "#9aa3a0", fillOpacity: .95, bubblingMouseEvents: false })
+      .bindPopup(() => list.slice(0, 6).map(salePopup).join("") + (list.length > 6 ? `<div class="spop ids">${list.length - 6} more sales here</div>` : ""),
+        { maxWidth: 280, autoPanPaddingTopLeft: [10, 130], autoPanPaddingBottomRight: [10, (sheet.offsetHeight || 0) + 10] })
+      .addTo(salesLayer);
+  }
+  const n = salesPts.filter(Boolean).length, tot = salesData.sales.length;
+  const q = salesData.sales.filter((s, i) => salesPts[i] && !s[4]).length;
+  salesInfo(`${salesCounty} ${SALES_YEAR}: ${n.toLocaleString()} of ${tot.toLocaleString()} sales pinned, ${q.toLocaleString()} qualified`
+    + (salesQualOnly ? ". Showing qualified only." : ". Yellow = qualified, gray = DOR rejected."));
+}
+function fitSales() {
+  if (!salesPts) return;
+  const pts = salesData.sales.flatMap((s, i) => salesPts[i] && !(salesQualOnly && s[4]) ? [salesPts[i][0]] : []);
+  if (pts.length) fit(L.latLngBounds(pts));
+}
+async function syncSales(refit) {
+  $("salesBtn").setAttribute("aria-pressed", String(salesOn));
+  $("qualBtn").setAttribute("aria-pressed", String(salesQualOnly));
+  $("qualBtn").hidden = !salesOn;
+  if (!salesOn) { map.removeLayer(salesLayer); salesInfo(""); salesCounty = null; salesData = salesPts = null; salesLayer.clearLayers(); return; }
+  salesLayer.addTo(map);
+  const county = sel.value;
+  if (county === salesCounty && salesPts) { drawSales(); if (refit) fitSales(); return; }
+  const run = ++salesRun;
+  salesCounty = county; salesData = salesPts = null; salesLayer.clearLayers();
+  if (!SALES_JOIN[county]) {
+    salesInfo(county === "Hanson" ? "Hanson County: DOR’s parcel numbers don’t match the county map, so no sales are pinned."
+      : `No ${SALES_YEAR} DOR sales are mapped for ${county} County.`);
+    return;
+  }
+  try {
+    salesInfo(`Loading ${county} County ${SALES_YEAR} sales…`);
+    const data = await salesFile(county);
+    if (run !== salesRun) return;
+    salesInfo(`Pinning ${data.sales.length.toLocaleString()} ${county} County sales…`);
+    const pts = await pinSales(county, data, (d, t) => {
+      if (run === salesRun) salesInfo(`Pinning ${county} County sales… ${Math.round(100 * d / t)}%`);
+    });
+    if (run !== salesRun) return;
+    salesData = data; salesPts = pts;
+    drawSales();
+    if (refit) fitSales();
+  } catch (e) {
+    if (run === salesRun) salesInfo(e.message || String(e), true);
+  }
+}
+async function inspectSale(i) {
+  const pts = salesPts && salesPts[i];
+  if (!pts) return;
+  const [ids, price, date] = salesData.sales[i];
+  const county = salesCounty;
+  map.closePopup();
+  setStatus(`Loading the ${ids.length > 1 ? "sale parcels" : "sale parcel"}…`);
+  try {
+    const cfg = await countyCfg(county);
+    const got = [];
+    for (const [lat, lng] of pts) {
+      const f = await parcelAt(cfg, lat, lng);
+      for (const p of f.slice(0, 1)) if (!got.some(g => g.id === p.id)) got.push(p);
+    }
+    if (!got.length) throw new Error("The county map didn’t return the parcel at that pin.");
+    showTapped(null);
+    setStatus(got.length < ids.length ? `${got.length} of ${ids.length} sale parcels found on the county map.` : "", got.length < ids.length);
+    setSale(got, `${SALES_YEAR} DOR sale: ${price ? money(price) : "$0"}, ${fmtDate(date)}`);
+  } catch (e) { setStatus(e.message, true); }
+}
+map.on("popupopen", e => {
+  for (const b of e.popup.getElement().querySelectorAll("button[data-sale]")) b.onclick = () => inspectSale(+b.dataset.sale);
+});
+$("salesBtn").onclick = () => {
+  salesOn = !salesOn;
+  try { localStorage.setItem("si.sales", salesOn ? "1" : "0"); } catch (e) {}
+  syncSales(!sale.length);
+};
+$("qualBtn").onclick = () => {
+  salesQualOnly = !salesQualOnly;
+  try { localStorage.setItem("si.salesQual", salesQualOnly ? "1" : "0"); } catch (e) {}
+  syncSales(false);
+};
+$("qualBtn").innerHTML = `<span class="dot q"></span>Qualified only`;
+$("salesBtn").textContent = `${SALES_YEAR} sales`;
 
 // Links like ?county=Turner&pid=15000-09755-161-04&label=Haffner%20to%20Neuharth open straight to a sale
 const q = new URLSearchParams(location.search);
@@ -1079,6 +1360,20 @@ async function testCounty(name) {
 const PLSS_TEST = `PLSS ${PLSS_SOURCE}`;
 const REGRID_TEST = "Regrid outlines";
 const OUTLINE_LIST = Object.keys(OUTLINE_ONLY).sort();
+const SALES_TEST = "2025 DOR sales (Sully)";
+async function testSales() {
+  const r = { county: SALES_TEST, src: "SD DOR", status: "FAIL", notes: [], ms: 0 };
+  const t0 = performance.now();
+  try {
+    const data = await salesFile("Sully");
+    const pts = await pinSales("Sully", data, null, true);
+    const n = pts.filter(Boolean).length, tot = data.sales.length;
+    r.status = n >= tot * 0.8 ? "PASS" : n ? "WARN" : "FAIL";
+    r.notes.push(`${n} of ${tot} sales pinned on Sully parcels`);
+  } catch (e) { r.notes.push(e.message || String(e)); }
+  r.ms = Math.round(performance.now() - t0);
+  return r;
+}
 
 // Loads one outline tile over Spearfish (Lawrence Co.) as an image, the same way the map does.
 function testRegrid() {
@@ -1145,12 +1440,12 @@ async function testPLSS() {
 async function runSelfTest() {
   const panel = document.createElement("section");
   panel.className = "testpanel";
-  panel.innerHTML = `<h1>County self-test <small style="font-size:16px;color:var(--muted)">v0.12</small></h1><div class="summary" id="tsum">Starting…</div>
+  panel.innerHTML = `<h1>County self-test <small style="font-size:16px;color:var(--muted)">v0.13</small></h1><div class="summary" id="tsum">Starting…</div>
     <div class="tbtns"><button id="tcopy" class="primary" disabled>Copy results</button><a class="btn" href="./">Close</a></div>
     <div id="trows"></div>`;
   document.body.appendChild(panel);
   const rows = {};
-  const ALL = [...COUNTIES, PLSS_TEST, REGRID_TEST, ...OUTLINE_LIST];
+  const ALL = [...COUNTIES, PLSS_TEST, REGRID_TEST, SALES_TEST, ...OUTLINE_LIST];
   for (const c of ALL) {
     const d = document.createElement("div");
     d.className = "trow";
@@ -1168,7 +1463,7 @@ async function runSelfTest() {
     while (queue.length) {
       const c = queue.shift();
       rows[c].querySelector(".st").textContent = "…";
-      const r = c === PLSS_TEST ? await testPLSS() : c === REGRID_TEST ? await testRegrid()
+      const r = c === PLSS_TEST ? await testPLSS() : c === REGRID_TEST ? await testRegrid() : c === SALES_TEST ? await testSales()
         : OUTLINE_ONLY[c] ? outlineRow(c) : await testCounty(c);
       results.push(r);
       const st = rows[c].querySelector(".st");
@@ -1181,7 +1476,7 @@ async function runSelfTest() {
   await Promise.all([worker(), worker(), worker(), worker()]);
   // failures first in the copied text
   const order = { FAIL: 0, WARN: 1, PASS: 2, LINES: 3 };
-  const text = `Sale Inspector v0.12 self-test ${new Date().toLocaleString()}\n${$("tsum").textContent}\n\n`
+  const text = `Sale Inspector v0.13 self-test ${new Date().toLocaleString()}\n${$("tsum").textContent}\n\n`
     + results.sort((a, b) => order[a.status] - order[b.status] || a.county.localeCompare(b.county))
         .map(r => `${r.status.padEnd(4)}  ${r.county}${r.src ? " (" + r.src + ")" : ""}: ${r.notes.join("; ")}`).join("\n");
   const btn = $("tcopy");
@@ -1200,6 +1495,7 @@ async function runSelfTest() {
 if (q.get("test")) runSelfTest();
 loadCountyDetail();
 update();
+syncSales(!sale.length && !q.get("pid"));
 </script>
 </body>
 </html>
