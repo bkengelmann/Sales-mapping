@@ -138,7 +138,7 @@
     box-shadow: 0 1px 4px rgba(0,0,0,.5); }
   .fpin svg { width: 14px; height: 14px; margin-top: 3px; }
   .fpin.ftm { background: #2f7dd1; color: #fff; }
-  .fpin.town { border-style: dashed; opacity: .85; }
+  .fpin.town { opacity: .55; }
   .fpop { font: 15px/1.35 Barlow, system-ui, sans-serif; min-width: 210px; }
   .fpop .fname { font: 700 19px "Barlow Semi Condensed", Barlow, sans-serif; }
   .fpop .fown { color: #56625c; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
@@ -1440,7 +1440,7 @@ function drawFuel() {
       .addTo(fuelLayer);
   }
   const dot = fuelData.sites.filter(f => f.owner === "DOT").length;
-  fuelInfo(`${dot} DOT fuel sites (orange) and ${fuelData.sites.length - dot} other state sites (blue). Dashed = pin at town center. List as of ${fuelData.read}.`);
+  fuelInfo(`${dot} DOT fuel sites (orange) and ${fuelData.sites.length - dot} other state sites (blue). Faded = pin at town center. List as of ${fuelData.read}.`);
 }
 async function syncFuel() {
   $("fuelBtn").setAttribute("aria-pressed", String(fuelOn));
